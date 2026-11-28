@@ -1,0 +1,23 @@
+# Byte-compiled / cache / environnements
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Poids du modèle IA (RAM / RAM++) et checkpoints
+models/
+*.pth
+*.pt
+*.safetensors
+*.onnx
+
+# Dossier de tests et photos / sidecars générés
+tests/*
+!tests/.gitkeep
+
+# Fichiers de traduction / à faire / bloqués générés automatiquement
+*.json
