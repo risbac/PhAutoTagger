@@ -25,6 +25,8 @@ import shutil
 import subprocess
 import sys
 import threading
+
+import florence2_backend
 import time
 from pathlib import Path
 
@@ -540,6 +542,69 @@ def predict_tags(
     return cleaned
 
 
+def resolve_backend_model_target(backend: str, model_arg: str | Path | None, script_dir: Path) -> str:
+    b = (backend or "ram").strip().lower()
+    raw_str = str(model_arg).strip() if model_arg is not None else ""
+    if b == "florence2":
+        if not raw_str or raw_str.endswith(".pth"):
+            return florence2_backend.DEFAULT_FLORENCE_MODEL
+        return raw_str
+    if not raw_str:
+        return str(resolve_default_model(script_dir))
+    return raw_str
+
+
+def load_backend_model(backend: str, model_target: str | Path, device: str):
+    b = (backend or "ram").strip().lower()
+    if b == "florence2":
+        model_id = str(model_target).strip() or florence2_backend.DEFAULT_FLORENCE_MODEL
+        loaded = florence2_backend.load_florence2_model(model_id_or_path=model_id, device=device)
+        return "florence2", loaded
+    ckpt = Path(str(model_target).strip())
+    loaded_ram = load_ram_model(ckpt, device=device)
+    return "ram", loaded_ram
+
+
+def predict_image_tags(
+    backend_kind: str,
+    loaded_model,
+    pil_image: Image.Image,
+    device: str,
+    translate_fr: bool = True,
+    prefix: str = "auto|",
+    tag_map_fr: dict[str, str] | None = None,
+    stop_tags: set[str] | None = None,
+    todo_store: TodoTagStore | None = None,
+) -> list[str]:
+    if backend_kind == "florence2":
+        model, processor, torch_mod = loaded_model
+        return florence2_backend.predict_florence2_tags(
+            image=pil_image,
+            model=model,
+            processor=processor,
+            torch_mod=torch_mod,
+            device=device,
+            translate_fr=translate_fr,
+            prefix=prefix,
+            tag_map_fr=tag_map_fr,
+            stop_tags=stop_tags,
+            todo_store=todo_store,
+        )
+    model, transform, torch_mod = loaded_model
+    return predict_tags(
+        pil_image=pil_image,
+        model=model,
+        transform=transform,
+        torch_mod=torch_mod,
+        device=device,
+        translate_fr=translate_fr,
+        prefix=prefix,
+        tag_map_fr=tag_map_fr,
+        stop_tags=stop_tags,
+        todo_store=todo_store,
+    )
+
+
 def get_xmp_path(raw_path: Path, double_ext: bool = False) -> Path:
     """Retourne photo.xmp par défaut, ou photo.ARW.xmp si double_ext=True."""
     if double_ext:
@@ -831,10 +896,16 @@ def build_parser(
 
     tagging_opts = argparse.ArgumentParser(add_help=False)
     tagging_opts.add_argument(
+        "--backend",
+        choices=("ram", "florence2"),
+        default="ram",
+        help="Moteur d'inférence : 'ram' (RAM++, défaut) ou 'florence2' (Florence-2-large)",
+    )
+    tagging_opts.add_argument(
         "--model",
-        type=Path,
-        default=default_model,
-        help=f"Chemin vers le checkpoint RAM/RAM++ (défaut : {default_model})",
+        type=str,
+        default=str(default_model),
+        help=f"Chemin vers le checkpoint RAM/RAM++ ou identifiant/dossier Florence-2 (défaut : {default_model})",
     )
     tagging_opts.add_argument(
         "--tags-file",
@@ -985,7 +1056,8 @@ def main() -> int:
             ui.finish(f"{len(raw_files)} RAW synchronisés en {total_s:.2f} s ({errors_count} erreur(s))")
             return 0 if errors_count == 0 else 1
 
-        model = transform = torch_mod = None
+        backend_kind = "ram"
+        loaded_bundle = None
         device = "cpu"
         todo_store: TodoTagStore | None = None
 
@@ -1004,10 +1076,13 @@ def main() -> int:
             import torch
             torch_mod = torch
             device = "cuda" if torch_mod.cuda.is_available() else "cpu"
-            ui.update_status(f"Chargement du modèle sur {device.upper()} ({args.model.name})...")
-            ui.log(th.paint(f"Chargement du modèle sur {device.upper()} ({args.model.name})...", c_info))
+            backend_choice = getattr(args, "backend", "ram")
+            model_target = resolve_backend_model_target(backend_choice, getattr(args, "model", None), script_dir)
+            model_label = Path(model_target).name if "/" not in model_target or model_target.startswith("/") else model_target
+            ui.update_status(f"Chargement [{backend_choice}] sur {device.upper()} ({model_label})...")
+            ui.log(th.paint(f"Chargement [{backend_choice}] sur {device.upper()} ({model_label})...", c_info))
             t0 = time.perf_counter()
-            model, transform, torch_mod = load_ram_model(args.model, device=device)
+            backend_kind, loaded_bundle = load_backend_model(backend_choice, model_target, device=device)
             ui.log(
                 th.paint(f"Modèle prêt en {time.perf_counter() - t0:.2f} s", c_ok)
                 + th.paint(f" ({len(raw_files)} RAW).", c_time)
@@ -1042,11 +1117,10 @@ def main() -> int:
 
                 before_todo = set(todo_store._entries.keys()) if todo_store is not None else set()
                 img = extract_preview_image(raw_path)
-                predicted = predict_tags(
-                    img,
-                    model=model,
-                    transform=transform,
-                    torch_mod=torch_mod,
+                predicted = predict_image_tags(
+                    backend_kind=backend_kind,
+                    loaded_model=loaded_bundle,
+                    pil_image=img,
                     device=device,
                     translate_fr=not args.no_fr,
                     prefix=args.prefix,

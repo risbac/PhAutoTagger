@@ -161,6 +161,7 @@ class AutoTaggerGUI(tk.Tk):
         self.folder_var = tk.StringVar(value=str(self.script_dir / "tests"))
         self.command_var = tk.StringVar(value="add")
         self.jpg_mode_var = tk.StringVar(value="sync")
+        self.backend_var = tk.StringVar(value="ram")
         self.model_var = tk.StringVar(value=str(default_model))
         self.prefix_var = tk.StringVar(value="auto|")
         self.limit_var = tk.StringVar(value="0")
@@ -415,7 +416,20 @@ class AutoTaggerGUI(tk.Tk):
         ).pack(side=tk.LEFT, padx=(3, 0))
 
         ttk.Label(tier3_card, text="> MODEL :", style="Header.TLabel").grid(row=4, column=0, sticky=tk.W, padx=(0, 6), pady=(0, 8))
-        ttk.Entry(tier3_card, textvariable=self.model_var, style="CRT.TEntry").grid(row=4, column=1, sticky=tk.EW, padx=(0, 6), pady=(0, 8))
+        model_ctl_frame = ttk.Frame(tier3_card, style="Panel.TFrame")
+        model_ctl_frame.grid(row=4, column=1, sticky=tk.EW, padx=(0, 6), pady=(0, 8))
+        model_ctl_frame.columnconfigure(1, weight=1)
+        backend_combo = ttk.Combobox(
+            model_ctl_frame,
+            textvariable=self.backend_var,
+            values=("ram", "florence2"),
+            state="readonly",
+            width=10,
+            style="CRT.TCombobox",
+        )
+        backend_combo.grid(row=0, column=0, sticky=tk.W, padx=(0, 6))
+        backend_combo.bind("<<ComboboxSelected>>", self._on_backend_changed)
+        ttk.Entry(model_ctl_frame, textvariable=self.model_var, style="CRT.TEntry").grid(row=0, column=1, sticky=tk.EW)
         ttk.Button(tier3_card, text="[...]", style="CRT.TButton", command=self._browse_model).grid(row=4, column=2, pady=(0, 8))
 
         btns_row1 = ttk.Frame(tier3_card, style="Panel.TFrame")
@@ -702,11 +716,24 @@ class AutoTaggerGUI(tk.Tk):
         if chosen:
             self.folder_var.set(chosen)
 
+    def _on_backend_changed(self, _event=None) -> None:
+        backend = self.backend_var.get().strip().lower()
+        current = self.model_var.get().strip()
+        if backend == "florence2":
+            if not current or current.endswith(".pth"):
+                self.model_var.set("microsoft/Florence-2-large")
+        else:
+            if not current or ("/" in current and not current.startswith("/")):
+                self.model_var.set(str(autotag.resolve_default_model(self.script_dir)))
+
     def _browse_model(self) -> None:
-        chosen = filedialog.askopenfilename(
-            initialdir=str(self.script_dir / "models"),
-            filetypes=[("PyTorch checkpoint", "*.pth"), ("Tous les fichiers", "*.*")],
-        )
+        if self.backend_var.get().strip().lower() == "florence2":
+            chosen = filedialog.askdirectory(initialdir=str(self.script_dir))
+        else:
+            chosen = filedialog.askopenfilename(
+                initialdir=str(self.script_dir / "models"),
+                filetypes=[("PyTorch checkpoint", "*.pth"), ("Tous les fichiers", "*.*")],
+            )
         if chosen:
             self.model_var.set(chosen)
 
@@ -780,6 +807,8 @@ class AutoTaggerGUI(tk.Tk):
             "input_path": input_path,
             "command": cmd,
             "jpg_mode": self.jpg_mode_var.get(),
+            "backend": self.backend_var.get().strip().lower(),
+            "model_target": self.model_var.get().strip(),
             "model_path": Path(self.model_var.get().strip()),
             "tags_file": tags_file,
             "todo_file": todo_file,
@@ -865,7 +894,8 @@ class AutoTaggerGUI(tk.Tk):
                 self.msg_queue.put(("done", f"COMPLETE IN {elapsed:.2f}s ({errors} ERR)"))
                 return
 
-            model = transform = torch_mod = None
+            backend_kind = "ram"
+            loaded_bundle = None
             device = "cpu"
             todo_store = None
             tag_map_fr = None
@@ -884,10 +914,17 @@ class AutoTaggerGUI(tk.Tk):
                 import torch
                 torch_mod = torch
                 device = "cuda" if torch_mod.cuda.is_available() else "cpu"
-                self.msg_queue.put(("status", f"LOADING WEIGHTS ({device.upper()})..."))
-                self.msg_queue.put(("log_segs", [(f"Loading model on {device.upper()} ({p['model_path'].name})...", "info")]))
+                backend_choice = p.get("backend", "ram")
+                model_target = autotag.resolve_backend_model_target(
+                    backend_choice,
+                    p.get("model_target", p.get("model_path")),
+                    self.script_dir,
+                )
+                model_label = Path(model_target).name if "/" not in model_target or model_target.startswith("/") else model_target
+                self.msg_queue.put(("status", f"LOADING [{backend_choice.upper()}] ({device.upper()})..."))
+                self.msg_queue.put(("log_segs", [(f"Loading [{backend_choice}] on {device.upper()} ({model_label})...", "info")]))
                 tm0 = time.perf_counter()
-                model, transform, torch_mod = autotag.load_ram_model(p["model_path"], device=device)
+                backend_kind, loaded_bundle = autotag.load_backend_model(backend_choice, model_target, device=device)
                 self.msg_queue.put((
                     "log_segs",
                     [(f"Model ready in {time.perf_counter() - tm0:.2f}s", "ok"), (f" ({len(raw_files)} RAW).", "meta")],
@@ -941,11 +978,10 @@ class AutoTaggerGUI(tk.Tk):
                     self.msg_queue.put(("preview", (img_copy, raw_path.name)))
 
                     before_todo = set(todo_store._entries.keys()) if todo_store is not None else set()
-                    predicted = autotag.predict_tags(
-                        img,
-                        model=model,
-                        transform=transform,
-                        torch_mod=torch_mod,
+                    predicted = autotag.predict_image_tags(
+                        backend_kind=backend_kind,
+                        loaded_model=loaded_bundle,
+                        pil_image=img,
                         device=device,
                         translate_fr=not p["no_fr"],
                         prefix=p["prefix"],
