@@ -1,4 +1,4 @@
-# AutoTagger (RAM++ & XMP)
+# PhAutoTagger (RAM++ & XMP)
 
 Outil d'auto-tagging d'images et de fichiers RAW via **RAM++** (*Recognize Anything Plus Plus*), avec gestion des mots-clés dans les sidecars `.xmp` et synchronisation différée vers les JPEG.
 
@@ -21,7 +21,7 @@ pip install git+https://github.com/xinyu1205/recognize-anything.git
 ### Modèle IA & fichiers de configuration
 Placez le checkpoint RAM++ dans le sous-dossier `models/` à côté des scripts :
 ```text
-AutoTagger/
+PhAutoTagger/
 ├── autotag.py
 ├── gui.py
 ├── tags_fr.json          # Dictionnaire de traduction EN -> FR (optionnel)

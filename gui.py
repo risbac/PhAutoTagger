@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Interface graphique (Tkinter + Pillow) pour AutoTagger (RAM / RAM++ & XMP).
+Interface graphique (Tkinter + Pillow) pour PhAutoTagger (RAM / RAM++ & XMP).
 Style terminal monochrome industriel inspired by Alien (MU/TH/UR 6000) :
   - Plein écran (F11 pour basculer, Echap pour quitter le plein écran)
   - Haut 1/3 gauche : objectif HAL circulaire (rouge en cours, vert terminé) + 'HAL' dessous
