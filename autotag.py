@@ -25,12 +25,13 @@ import shutil
 import subprocess
 import sys
 import threading
-
-import florence2_backend
 import time
 from pathlib import Path
 
 from PIL import Image
+
+import app_env
+import florence2_backend
 
 RAW_EXTENSIONS = {
     ".arw", ".cr2", ".cr3", ".nef", ".nrw", ".orf",
@@ -42,13 +43,12 @@ ALL_EXTENSIONS = RAW_EXTENSIONS | IMAGE_EXTENSIONS
 
 
 def _normalize_key(val: str) -> str:
-    return " ".join(str(val).strip().lower().split())
+    return app_env.normalize_tag_key(val)
 
 
 def load_tag_map_fr(tags_file: Path | None = None) -> dict[str, str]:
     """Charge le dictionnaire de traduction EN -> FR uniquement depuis tags_fr.json."""
-    script_dir = Path(__file__).resolve().parent
-    candidate = tags_file if tags_file is not None else (script_dir / "tags_fr.json")
+    candidate = app_env.resolve_resource_read_path("tags_fr.json", tags_file)
     if not candidate.is_file():
         return {}
     with candidate.open("r", encoding="utf-8") as fh:
@@ -66,8 +66,7 @@ def load_tag_map_fr(tags_file: Path | None = None) -> dict[str, str]:
 
 def load_black_list(black_list_file: Path | None = None) -> set[str]:
     """Charge la liste noire des tags EN à exclure depuis black_list.json."""
-    script_dir = Path(__file__).resolve().parent
-    candidate = black_list_file if black_list_file is not None else (script_dir / "black_list.json")
+    candidate = app_env.resolve_resource_read_path("black_list.json", black_list_file)
     if not candidate.is_file():
         return set()
     with candidate.open("r", encoding="utf-8") as fh:
@@ -422,9 +421,10 @@ def extract_preview_image(file_path: Path) -> Image.Image:
         with Image.open(file_path) as img:
             return img.convert("RGB")
 
+    exiftool_bin = app_env.require_exiftool()
     for tag in ("-PreviewImage", "-JpgFromRaw", "-ThumbnailImage"):
         proc = subprocess.run(
-            ["exiftool", "-b", tag, str(file_path)],
+            [exiftool_bin, "-b", tag, str(file_path)],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -467,7 +467,7 @@ def load_ram_model(checkpoint_path: Path, device: str):
     if not checkpoint_path.is_file():
         raise FileNotFoundError(
             f"Fichier de poids introuvable : {checkpoint_path}\n"
-            "Vérifiez que le modèle (.pth) est bien dans Apps/AutoTagger/models/."
+            "Vérifiez que le modèle (.pth) est bien dans le dossier models/."
         )
     transform = get_transform(image_size=384)
     model = ram_plus(pretrained=str(checkpoint_path), image_size=384, vit="swin_l")
@@ -516,30 +516,14 @@ def predict_tags(
         tags_en, _ = model.generate_tag(tensor)
 
     raw_items = _extract_raw_en_tags(tags_en)
-    cleaned: list[str] = []
-    untranslated_en: list[str] = []
-
-    for item in raw_items:
-        if item in active_stop:
-            continue
-        if translate_fr:
-            if item in active_map:
-                label = active_map[item]
-            else:
-                label = item
-                if item not in untranslated_en:
-                    untranslated_en.append(item)
-        else:
-            label = item
-
-        final_tag = f"{prefix}{label}" if prefix else label
-        if final_tag not in cleaned:
-            cleaned.append(final_tag)
-
-    if todo_store is not None and untranslated_en:
-        todo_store.record_untranslated(untranslated_en)
-
-    return cleaned
+    return app_env.finalize_predicted_tags(
+        raw_terms=raw_items,
+        translate_fr=translate_fr,
+        prefix=prefix,
+        tag_map_fr=active_map,
+        stop_tags=active_stop,
+        todo_store=todo_store,
+    )
 
 
 def resolve_backend_model_target(backend: str, model_arg: str | Path | None, script_dir: Path) -> str:
@@ -616,8 +600,9 @@ def read_xmp_subjects(file_path: Path) -> list[str]:
     """Lit XMP:Subject depuis un sidecar .xmp ou un fichier image/JPEG (sans doublon)."""
     if not file_path.is_file():
         return []
+    exiftool_bin = app_env.require_exiftool()
     proc = subprocess.run(
-        ["exiftool", "-j", "-sep", "|||", "-XMP:Subject", str(file_path)],
+        [exiftool_bin, "-j", "-sep", "|||", "-XMP:Subject", str(file_path)],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
@@ -652,9 +637,10 @@ def write_xmp_subjects(target_path: Path, subjects: list[str]) -> None:
     """
     deduped = normalize_list(subjects)
     target_path.parent.mkdir(parents=True, exist_ok=True)
+    exiftool_bin = app_env.require_exiftool()
 
     clear_cmd = [
-        "exiftool",
+        exiftool_bin,
         "-overwrite_original",
         "-XMP-dc:Subject=",
         "-XMP:Subject=",
@@ -674,7 +660,7 @@ def write_xmp_subjects(target_path: Path, subjects: list[str]) -> None:
         return
 
     add_cmd = [
-        "exiftool",
+        exiftool_bin,
         "-overwrite_original",
         "-charset", "utf8",
     ]
@@ -840,8 +826,11 @@ def collect_raw_files(target: Path, recursive: bool = False) -> list[Path]:
     )
 
 
-def resolve_default_model(script_dir: Path) -> Path:
-    models_dir = script_dir / "models"
+def resolve_default_model(script_dir: Path | None = None) -> Path:
+    if script_dir is not None and (script_dir / "models").is_dir():
+        models_dir = script_dir / "models"
+    else:
+        models_dir = app_env.resolve_models_dir()
     for candidate in ("ram_plus_swin_large_14m.pth", "ram_swim_large_14m.pth", "ram_swin_large_14m.pth"):
         path = models_dir / candidate
         if path.is_file():
@@ -902,6 +891,12 @@ def build_parser(
         help="Moteur d'inférence : 'ram' (RAM++, défaut) ou 'florence2' (Florence-2-large)",
     )
     tagging_opts.add_argument(
+        "--device",
+        choices=app_env.SUPPORTED_DEVICES,
+        default="auto",
+        help="Matériel PyTorch : 'auto' (CUDA/ROCm/XPU/MPS sinon CPU) ou cible explicite",
+    )
+    tagging_opts.add_argument(
         "--model",
         type=str,
         default=str(default_model),
@@ -944,7 +939,12 @@ def build_parser(
     )
 
     parser = argparse.ArgumentParser(
-        description="Gestion des auto-tags RAM/RAM++ dans les sidecars .xmp et synchronisation différée aux JPEG"
+        description="Gestion des auto-tags RAM/RAM++ & Florence-2 dans les sidecars .xmp et synchronisation différée aux JPEG"
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{app_env.APP_NAME} {app_env.APP_VERSION}",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -972,16 +972,16 @@ def build_parser(
     return parser
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     global TAG_MAP_FR, STOP_TAGS
-    script_dir = Path(__file__).resolve().parent
-    default_model = resolve_default_model(script_dir)
-    default_tags_file = script_dir / "tags_fr.json"
-    default_todo_file = script_dir / "tags_fr_todo.json"
-    default_black_list_file = script_dir / "black_list.json"
+    app_dir = app_env.get_app_dir()
+    default_model = resolve_default_model(app_dir)
+    default_tags_file = app_env.resolve_resource_read_path("tags_fr.json")
+    default_todo_file = app_env.resolve_writable_file_path("tags_fr_todo.json")
+    default_black_list_file = app_env.resolve_resource_read_path("black_list.json")
 
     parser = build_parser(default_model, default_tags_file, default_todo_file, default_black_list_file)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not args.input_path.exists():
         print(f"Erreur : chemin introuvable -> {args.input_path}", file=sys.stderr)
@@ -994,6 +994,12 @@ def main() -> int:
     if not raw_files:
         print("Aucun fichier RAW trouvé.")
         return 0
+
+    try:
+        app_env.require_exiftool()
+    except RuntimeError as exc:
+        print(f"Erreur : {exc}", file=sys.stderr)
+        return 1
 
     ui = HalTerminalUI(enabled=not args.no_ui)
     th = ui.theme
@@ -1075,12 +1081,12 @@ def main() -> int:
 
             import torch
             torch_mod = torch
-            device = "cuda" if torch_mod.cuda.is_available() else "cpu"
+            device, device_label = app_env.resolve_device(torch_mod, getattr(args, "device", "auto"))
             backend_choice = getattr(args, "backend", "ram")
-            model_target = resolve_backend_model_target(backend_choice, getattr(args, "model", None), script_dir)
+            model_target = resolve_backend_model_target(backend_choice, getattr(args, "model", None), app_dir)
             model_label = Path(model_target).name if "/" not in model_target or model_target.startswith("/") else model_target
-            ui.update_status(f"Chargement [{backend_choice}] sur {device.upper()} ({model_label})...")
-            ui.log(th.paint(f"Chargement [{backend_choice}] sur {device.upper()} ({model_label})...", c_info))
+            ui.update_status(f"Chargement [{backend_choice}] sur {device_label} ({model_label})...")
+            ui.log(th.paint(f"Chargement [{backend_choice}] sur {device_label} ({model_label})...", c_info))
             t0 = time.perf_counter()
             backend_kind, loaded_bundle = load_backend_model(backend_choice, model_target, device=device)
             ui.log(

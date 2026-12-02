@@ -20,6 +20,7 @@ from tkinter import filedialog, ttk
 
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
+import app_env
 import autotag
 
 CRT_BG = "#050806"
@@ -133,7 +134,7 @@ def fit_image_in_box(pil_image: Image.Image, box_w: int, box_h: int) -> Image.Im
 class AutoTaggerGUI(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("MU/TH/UR // AUTOTAGGER — HAL 9000 TERMINAL")
+        self.title(f"MU/TH/UR // {app_env.APP_NAME} v{app_env.APP_VERSION} — HAL 9000 TERMINAL")
         self.configure(bg=CRT_BG)
 
         self.is_fullscreen = True
@@ -141,8 +142,10 @@ class AutoTaggerGUI(tk.Tk):
         self.bind("<F11>", self._toggle_fullscreen)
         self.bind("<Escape>", self._exit_fullscreen)
 
-        self.script_dir = Path(__file__).resolve().parent
+        self.script_dir = app_env.get_app_dir()
         default_model = autotag.resolve_default_model(self.script_dir)
+        default_tests_dir = self.script_dir / "tests"
+        initial_folder = default_tests_dir if default_tests_dir.is_dir() else Path.home()
 
         self.msg_queue: queue.Queue[tuple] = queue.Queue()
         self.worker_thread: threading.Thread | None = None
@@ -158,10 +161,11 @@ class AutoTaggerGUI(tk.Tk):
 
         self._list_thumbnails: list[ImageTk.PhotoImage] = []
 
-        self.folder_var = tk.StringVar(value=str(self.script_dir / "tests"))
+        self.folder_var = tk.StringVar(value=str(initial_folder))
         self.command_var = tk.StringVar(value="add")
         self.jpg_mode_var = tk.StringVar(value="sync")
         self.backend_var = tk.StringVar(value="ram")
+        self.device_var = tk.StringVar(value="auto")
         self.model_var = tk.StringVar(value=str(default_model))
         self.prefix_var = tk.StringVar(value="auto|")
         self.limit_var = tk.StringVar(value="0")
@@ -418,7 +422,7 @@ class AutoTaggerGUI(tk.Tk):
         ttk.Label(tier3_card, text="> MODEL :", style="Header.TLabel").grid(row=4, column=0, sticky=tk.W, padx=(0, 6), pady=(0, 8))
         model_ctl_frame = ttk.Frame(tier3_card, style="Panel.TFrame")
         model_ctl_frame.grid(row=4, column=1, sticky=tk.EW, padx=(0, 6), pady=(0, 8))
-        model_ctl_frame.columnconfigure(1, weight=1)
+        model_ctl_frame.columnconfigure(2, weight=1)
         backend_combo = ttk.Combobox(
             model_ctl_frame,
             textvariable=self.backend_var,
@@ -429,7 +433,15 @@ class AutoTaggerGUI(tk.Tk):
         )
         backend_combo.grid(row=0, column=0, sticky=tk.W, padx=(0, 6))
         backend_combo.bind("<<ComboboxSelected>>", self._on_backend_changed)
-        ttk.Entry(model_ctl_frame, textvariable=self.model_var, style="CRT.TEntry").grid(row=0, column=1, sticky=tk.EW)
+        ttk.Combobox(
+            model_ctl_frame,
+            textvariable=self.device_var,
+            values=app_env.SUPPORTED_DEVICES,
+            state="readonly",
+            width=6,
+            style="CRT.TCombobox",
+        ).grid(row=0, column=1, sticky=tk.W, padx=(0, 6))
+        ttk.Entry(model_ctl_frame, textvariable=self.model_var, style="CRT.TEntry").grid(row=0, column=2, sticky=tk.EW)
         ttk.Button(tier3_card, text="[...]", style="CRT.TButton", command=self._browse_model).grid(row=4, column=2, pady=(0, 8))
 
         btns_row1 = ttk.Frame(tier3_card, style="Panel.TFrame")
@@ -709,7 +721,8 @@ class AutoTaggerGUI(tk.Tk):
         elif cmd == "remove":
             self.status_var.set("CMD: REMOVE // PURGE AUTO-TAGS")
         else:
-            self.status_var.set(f"CMD: {cmd.upper()} // RAM++ -> XMP")
+            backend = self.backend_var.get().strip().upper() or "RAM"
+            self.status_var.set(f"CMD: {cmd.upper()} // {backend} -> XMP")
 
     def _browse_folder(self) -> None:
         chosen = filedialog.askdirectory(initialdir=self.folder_var.get() or str(self.script_dir))
@@ -727,11 +740,13 @@ class AutoTaggerGUI(tk.Tk):
                 self.model_var.set(str(autotag.resolve_default_model(self.script_dir)))
 
     def _browse_model(self) -> None:
+        models_dir = app_env.resolve_models_dir()
+        initial_models = models_dir if models_dir.is_dir() else self.script_dir
         if self.backend_var.get().strip().lower() == "florence2":
-            chosen = filedialog.askdirectory(initialdir=str(self.script_dir))
+            chosen = filedialog.askdirectory(initialdir=str(initial_models))
         else:
             chosen = filedialog.askopenfilename(
-                initialdir=str(self.script_dir / "models"),
+                initialdir=str(initial_models),
                 filetypes=[("PyTorch checkpoint", "*.pth"), ("Tous les fichiers", "*.*")],
             )
         if chosen:
@@ -799,15 +814,16 @@ class AutoTaggerGUI(tk.Tk):
         self._clear_preview("ACQUIRING SPECIMEN..." if cmd in ("add", "replace") else "PREVIEW BYPASSED")
         self._append_segments([(f"=== INIT {cmd.upper()} : {input_path} ===", "info")])
 
-        todo_file = self.script_dir / "tags_fr_todo.json"
-        tags_file = self.script_dir / "tags_fr.json"
-        black_list_file = self.script_dir / "black_list.json"
+        todo_file = app_env.resolve_writable_file_path("tags_fr_todo.json")
+        tags_file = app_env.resolve_resource_read_path("tags_fr.json")
+        black_list_file = app_env.resolve_resource_read_path("black_list.json")
 
         params = {
             "input_path": input_path,
             "command": cmd,
             "jpg_mode": self.jpg_mode_var.get(),
             "backend": self.backend_var.get().strip().lower(),
+            "device": self.device_var.get().strip().lower(),
             "model_target": self.model_var.get().strip(),
             "model_path": Path(self.model_var.get().strip()),
             "tags_file": tags_file,
@@ -832,6 +848,7 @@ class AutoTaggerGUI(tk.Tk):
         t0 = time.perf_counter()
         errors = 0
         try:
+            app_env.require_exiftool()
             raw_files = autotag.collect_raw_files(p["input_path"], recursive=p["recursive"])
             if p["limit"] > 0:
                 raw_files = raw_files[: p["limit"]]
@@ -913,7 +930,7 @@ class AutoTaggerGUI(tk.Tk):
 
                 import torch
                 torch_mod = torch
-                device = "cuda" if torch_mod.cuda.is_available() else "cpu"
+                device, device_label = app_env.resolve_device(torch_mod, p.get("device", "auto"))
                 backend_choice = p.get("backend", "ram")
                 model_target = autotag.resolve_backend_model_target(
                     backend_choice,
@@ -921,8 +938,8 @@ class AutoTaggerGUI(tk.Tk):
                     self.script_dir,
                 )
                 model_label = Path(model_target).name if "/" not in model_target or model_target.startswith("/") else model_target
-                self.msg_queue.put(("status", f"LOADING [{backend_choice.upper()}] ({device.upper()})..."))
-                self.msg_queue.put(("log_segs", [(f"Loading [{backend_choice}] on {device.upper()} ({model_label})...", "info")]))
+                self.msg_queue.put(("status", f"LOADING [{backend_choice.upper()}] ({device_label})..."))
+                self.msg_queue.put(("log_segs", [(f"Loading [{backend_choice}] on {device_label} ({model_label})...", "info")]))
                 tm0 = time.perf_counter()
                 backend_kind, loaded_bundle = autotag.load_backend_model(backend_choice, model_target, device=device)
                 self.msg_queue.put((

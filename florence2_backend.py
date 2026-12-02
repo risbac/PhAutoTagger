@@ -5,6 +5,8 @@ from typing import Any, Callable
 
 from PIL import Image
 
+import app_env
+
 DEFAULT_FLORENCE_MODEL = "microsoft/Florence-2-large"
 
 _STOP_WORDS_EN = {
@@ -107,6 +109,13 @@ def _resolve_target_size(processor: Any, model: Any) -> int:
     return 768
 
 
+def _resolve_torch_dtype(torch_mod: Any, device: str) -> Any:
+    """Sélectionne float16 sur GPU (CUDA/ROCm/XPU) et float32 sur CPU/MPS."""
+    if device in ("cuda", "xpu"):
+        return torch_mod.float16
+    return torch_mod.float32
+
+
 def load_florence2_model(
     model_id_or_path: str = DEFAULT_FLORENCE_MODEL,
     device: str = "cpu",
@@ -116,7 +125,7 @@ def load_florence2_model(
 
     _patch_florence2_compat()
 
-    torch_dtype = torch.float16 if device == "cuda" else torch.float32
+    torch_dtype = _resolve_torch_dtype(torch, device)
     processor = AutoProcessor.from_pretrained(model_id_or_path, trust_remote_code=True)
     model = AutoModelForCausalLM.from_pretrained(
         model_id_or_path,
@@ -180,9 +189,10 @@ def predict_florence2_tags(
 
     prompt = "<MORE_DETAILED_CAPTION>"
     inputs = processor(text=prompt, images=model_input_img, return_tensors="pt").to(device)
-    if device == "cuda":
+    torch_dtype = _resolve_torch_dtype(torch_mod, device)
+    if torch_dtype != torch_mod.float32:
         inputs = {
-            k: (v.half() if torch_mod.is_floating_point(v) else v)
+            k: (v.to(dtype=torch_dtype) if torch_mod.is_floating_point(v) else v)
             for k, v in inputs.items()
         }
 
@@ -204,48 +214,12 @@ def predict_florence2_tags(
     caption = str(parsed.get(prompt, ""))
     raw_terms = _extract_candidate_terms(caption)
 
-    stop_set = {s.strip().lower() for s in (stop_tags or set()) if s and s.strip()}
-    fr_map = {
-        k.strip().lower(): v.strip()
-        for k, v in (tag_map_fr or {}).items()
-        if k and k.strip() and v and v.strip()
-    }
-    untranslated: list[str] = []
-    final_tags: list[str] = []
-
-    for term in raw_terms:
-        t_norm = term.strip().lower()
-        if not t_norm or t_norm in stop_set:
-            continue
-
-        if translate_fr:
-            if t_norm in fr_map:
-                chosen = fr_map[t_norm]
-            else:
-                untranslated.append(t_norm)
-                auto_tr = ""
-                if translator_fn is not None:
-                    try:
-                        auto_tr = (translator_fn(t_norm) or "").strip()
-                    except Exception:
-                        auto_tr = ""
-                chosen = auto_tr if auto_tr else t_norm
-        else:
-            chosen = t_norm
-
-        chosen_clean = chosen.strip()
-        if not chosen_clean:
-            continue
-
-        prefixed = (
-            f"{prefix}{chosen_clean}"
-            if prefix and not chosen_clean.startswith(prefix)
-            else chosen_clean
-        )
-        if prefixed not in final_tags:
-            final_tags.append(prefixed)
-
-    if todo_store is not None and untranslated:
-        todo_store.record_untranslated(untranslated)
-
-    return final_tags
+    return app_env.finalize_predicted_tags(
+        raw_terms=raw_terms,
+        translate_fr=translate_fr,
+        prefix=prefix,
+        tag_map_fr=tag_map_fr,
+        stop_tags=stop_tags,
+        todo_store=todo_store,
+        translator_fn=translator_fn,
+    )

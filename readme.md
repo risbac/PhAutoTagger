@@ -1,60 +1,91 @@
-# PhAutoTagger (RAM++ & XMP)
+# PhAutoTagger (RAM++ / Florence-2 & XMP)
 
-Outil d'auto-tagging d'images et de fichiers RAW via **RAM++** (*Recognize Anything Plus Plus*), avec gestion des mots-clés dans les sidecars `.xmp` et synchronisation différée vers les JPEG.
+Outil d'auto-tagging d'images et de fichiers RAW via **RAM++** (*Recognize Anything Plus Plus*) ou **Florence-2**, avec gestion des mots-clés dans les sidecars `.xmp` et synchronisation différée vers les JPEG.
 
 ---
 
 ## 1. Installation
 
 ### Prérequis système
-* **Python 3.10+** (avec `tkinter` installé pour l'interface graphique, ex. `python3-tk` sous Debian/Ubuntu)
+* **Python 3.11 / 3.12+** recommandé (avec `tkinter` installé pour l'interface graphique, ex. `python3-tk` sous Debian/Ubuntu ou `python3-tkinter` sous Fedora)
 * **ExifTool** installé et accessible dans le `PATH` (`exiftool`)
 
-### Dépendances Python
-Installez PyTorch, Pillow, Transformers et le package `ram` (*Recognize Anything*) :
+### Dépendances Python (multi-GPU : AMD Radeon, Intel Arc, NVIDIA, CPU)
+Créez un environnement virtuel isolé (sans `--system-site-packages`) puis installez **PyTorch + torchvision** selon votre matériel :
 
 ```bash
-pip install torch torchvision pillow timm transformers fairscale scipy
-pip install git+https://github.com/xinyu1205/recognize-anything.git
+python3 -m venv .venv-build
+source .venv-build/bin/activate
+
+# AMD Radeon (ROCm) :
+pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm6.2
+# OU Intel Arc (XPU) :
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/xpu
+# OU NVIDIA (CUDA) :
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+# OU CPU uniquement :
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+
+pip install -r requirements.txt
 ```
 
-### Modèle IA & fichiers de configuration
-Placez le checkpoint RAM++ dans le sous-dossier `models/` à côté des scripts :
+### Modèles IA & fichiers de configuration
+Placez le checkpoint RAM++ dans le sous-dossier `models/` à côté du programme (ou dans `~/.local/share/PhAutoTagger/models/`) :
 ```text
 PhAutoTagger/
-├── autotag.py
-├── gui.py
-├── tags_fr.json          # Dictionnaire de traduction EN -> FR (optionnel)
-├── tags_fr_todo.json     # Généré automatiquement pour les tags non traduits
-├── black_list.json       # Liste des tags anglais à ignorer (optionnel)
+├── main.py                 # Point d'entrée unifié (GUI + CLI)
+├── autotag.py              # Moteur CLI et gestion XMP
+├── florence2_backend.py    # Backend Florence-2
+├── gui.py                  # Interface graphique HAL 9000
+├── app_env.py              # Chemins packagés, multi-GPU, vérif ExifTool
+├── tags_fr.json            # Dictionnaire de traduction EN -> FR (optionnel)
+├── tags_fr_todo.json       # Généré automatiquement pour les tags non traduits
+├── black_list.json         # Liste des tags anglais à ignorer (optionnel)
 └── models/
     └── ram_plus_swin_large_14m.pth
 ```
-*(Téléchargeable depuis Hugging Face : `xinyu1205/recognize-anything-plus-model` -> `ram_plus_swin_large_14m.pth`)*
+*(RAM++ téléchargeable depuis Hugging Face : `xinyu1205/recognize-anything-plus-model` -> `ram_plus_swin_large_14m.pth` ; Florence-2 par défaut : `microsoft/Florence-2-large`, ou chemin vers un dossier local pré-téléchargé.)*
 
 ---
 
-## 2. Utilisation en CLI (`autotag.py`)
+## 2. Utilisation unifiée (`main.py`)
+
+* **Lancer l'interface graphique** :
+  ```bash
+  python3 main.py
+  ```
+  *(ou `python3 gui.py`)*
+* **Lancer en CLI** :
+  ```bash
+  python3 main.py add /chemin/vers/raw --double-ext
+  ```
+  *(ou `python3 autotag.py add ...`)*
 
 ### Commandes principales
 * **Ajouter** des auto-tags sans écraser les tags existants :
   ```bash
-  python3 autotag.py add /chemin/vers/raw --double-ext
+  python3 main.py add /chemin/vers/raw --double-ext
+  ```
+* **Utiliser Florence-2** et choisir le matériel (`auto`, `cuda`, `rocm`, `xpu`, `mps`, `cpu`) :
+  ```bash
+  python3 main.py add /chemin/vers/raw --double-ext --backend florence2 --device auto
   ```
 * **Remplacer** uniquement les anciens auto-tags (`auto|...`) par les nouveaux :
   ```bash
-  python3 autotag.py replace /chemin/vers/raw --double-ext
+  python3 main.py replace /chemin/vers/raw --double-ext
   ```
 * **Supprimer** tous les auto-tags des `.xmp` (sans charger le modèle IA) :
   ```bash
-  python3 autotag.py remove /chemin/vers/raw --double-ext
+  python3 main.py remove /chemin/vers/raw --double-ext
   ```
 * **Synchroniser** les auto-tags des `.xmp` vers les JPEG des sous-dossiers :
   ```bash
-  python3 autotag.py apply-jpg /chemin/vers/raw --double-ext --mode sync
+  python3 main.py apply-jpg /chemin/vers/raw --double-ext --mode sync
   ```
 
 ### Options utiles
+* `--backend {ram,florence2}` : moteur d'inférence (`ram` par défaut)
+* `--device {auto,cuda,rocm,xpu,mps,cpu}` : cible PyTorch (`auto` détecte CUDA/ROCm, Intel XPU, MPS, sinon CPU)
 * `--double-ext` : lit/écrit `photo.ARW.xmp` (format darktable) au lieu de `photo.xmp`
 * `--recursive` : parcourt les sous-dossiers récursivement
 * `--limit N` : limite le traitement aux `N` premiers fichiers RAW
@@ -64,15 +95,17 @@ PhAutoTagger/
 
 ---
 
-## 3. Utilisation en GUI (`gui.py`)
+## 3. Compiler en un seul exécutable (`--onefile`)
 
-Lancez l'interface graphique :
+Depuis votre environnement virtuel configuré avec PyTorch (ROCm, XPU, CUDA ou CPU) et `requirements.txt` :
+
 ```bash
-python3 gui.py
+chmod +x scripts/build_onefile.sh
+./scripts/build_onefile.sh
 ```
 
-1. **RAW_DIR** : sélectionnez le dossier contenant vos fichiers RAW (`[...]`).
-2. **CMD** : choisissez l'action (`ADD`, `REPLACE`, `REMOVE`, `APPLY-JPG`).
-3. **FLAGS / PARAMS** : cochez les options souhaitées (`--double-ext`, `--dry-run` est actif par défaut par sécurité).
-4. **EXECUTE** : lance le traitement avec aperçu en direct et affichage des tags détectés.
-5. **Raccourcis & affichage** : `TERMINAL` affiche les logs détaillés en bas ; `F11` bascule le plein écran (`Échap` pour en sortir).
+Le binaire unique est généré dans `dist/PhAutoTagger` :
+* `./dist/PhAutoTagger` → ouvre l'interface graphique
+* `./dist/PhAutoTagger add /chemin/vers/raw --double-ext` → exécute en CLI
+
+> **Note sur les modèles :** pour éviter un binaire de plusieurs gigaoctets lent à décompresser dans `/tmp`, les poids (`models/`) ne sont pas intégrés dans l'exécutable. Placez simplement `models/` (et vos `.json` personnalisés) à côté de `PhAutoTagger` ou dans `~/.local/share/PhAutoTagger/`.
