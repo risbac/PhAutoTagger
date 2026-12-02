@@ -1,21 +1,23 @@
-# Dépendances Python de PhAutoTagger (hors PyTorch, à installer selon votre GPU)
+# Dépendances Python de PhAutoTagger (hors PyTorch et recognize-anything)
 #
-# Installez d'abord PyTorch + torchvision pour votre matériel :
-#   AMD Radeon (ROCm) : pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm6.2
+# 1) Installez d'abord PyTorch + torchvision pour votre matériel :
+#   AMD Radeon (ROCm) : pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm7.2
 #   Intel Arc (XPU)   : pip install torch torchvision --index-url https://download.pytorch.org/whl/xpu
 #   NVIDIA (CUDA)     : pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
 #   CPU uniquement    : pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 #
-# Puis installez ce fichier :
+# 2) Installez ce fichier :
 #   pip install -r requirements.txt
+#
+# 3) Installez recognize-anything sans ses anciennes contraintes de versions :
+#   pip install --no-deps git+https://github.com/xinyu1205/recognize-anything.git
 
 pillow>=10.0.0
 timm>=1.0.0
 transformers>=4.46.0,<5.0.0
 einops>=0.7.0
 fairscale>=0.4.13
-scipy>=1.11.0
+scipy>=1.14.0
 huggingface-hub>=0.25.0
 safetensors>=0.4.5
-recognize-anything @ git+https://github.com/xinyu1205/recognize-anything.git
 pyinstaller>=6.10.0

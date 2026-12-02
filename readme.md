@@ -18,7 +18,7 @@ python3 -m venv .venv-build
 source .venv-build/bin/activate
 
 # AMD Radeon (ROCm) :
-pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm6.2
+pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm7.2
 # OU Intel Arc (XPU) :
 # pip install torch torchvision --index-url https://download.pytorch.org/whl/xpu
 # OU NVIDIA (CUDA) :
@@ -27,6 +27,7 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm6
 # pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 
 pip install -r requirements.txt
+pip install --no-deps git+https://github.com/xinyu1205/recognize-anything.git
 ```
 
 ### Modèles IA & fichiers de configuration
