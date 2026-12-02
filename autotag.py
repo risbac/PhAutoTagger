@@ -442,7 +442,16 @@ def extract_preview_image(file_path: Path) -> Image.Image:
 
 
 def _ensure_transformers_compat() -> None:
-    """Compatibilité avec les versions récentes de transformers sous Python 3.15."""
+    """Compatibilité de `ram` avec les versions récentes de transformers (4.5x+)."""
+    try:
+        import transformers.modeling_utils as mu
+        import transformers.pytorch_utils as pu
+
+        for attr in ("apply_chunking_to_forward", "find_pruneable_heads_and_indices", "prune_linear_layer"):
+            if not hasattr(mu, attr) and hasattr(pu, attr):
+                setattr(mu, attr, getattr(pu, attr))
+    except Exception:
+        pass
     try:
         import transformers.modeling_utils as mu
         if not hasattr(mu, "apply_chunking_to_forward"):

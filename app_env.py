@@ -88,16 +88,26 @@ def resolve_writable_file_path(filename: str, explicit_path: Path | None = None)
 
 
 def resolve_models_dir() -> Path:
-    """Retourne le dossier des modèles (à côté de l'application ou dans le dossier utilisateur)."""
-    app_models = get_app_dir() / "models"
-    if app_models.is_dir():
-        return app_models
-    user_models = get_user_data_dir() / "models"
-    if user_models.is_dir():
-        return user_models
-    if _is_dir_writable(get_app_dir()):
-        return app_models
-    return user_models
+    """
+    Retourne le dossier des modèles selon la priorité :
+      1) à côté de l'exécutable / du script (models/)
+      2) dans le répertoire courant (./models)
+      3) dans le dossier parent de l'exécutable (ex. lancement depuis dist/PhAutoTagger)
+      4) dans le dossier utilisateur (~/.local/share/PhAutoTagger/models)
+    """
+    app_dir = get_app_dir()
+    candidates = [
+        app_dir / "models",
+        Path.cwd() / "models",
+        app_dir.parent / "models",
+        get_user_data_dir() / "models",
+    ]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    if _is_dir_writable(app_dir):
+        return app_dir / "models"
+    return get_user_data_dir() / "models"
 
 
 def find_exiftool() -> str | None:

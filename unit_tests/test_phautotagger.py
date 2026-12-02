@@ -111,6 +111,21 @@ class FrozenPathsTests(unittest.TestCase):
                     user_dir / app_env.APP_NAME / "tags_fr_todo.json",
                 )
 
+    def test_frozen_binary_in_dist_finds_parent_models_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dist_dir = root / "dist"
+            models_dir = root / "models"
+            dist_dir.mkdir()
+            models_dir.mkdir()
+
+            with (
+                mock.patch.object(sys, "frozen", True, create=True),
+                mock.patch.object(sys, "executable", str(dist_dir / "PhAutoTagger")),
+                mock.patch("pathlib.Path.cwd", return_value=root / "elsewhere" if (root / "elsewhere").exists() else dist_dir),
+            ):
+                self.assertEqual(app_env.resolve_models_dir(), models_dir.resolve())
+
 
 class TagAndBackendTests(unittest.TestCase):
     def test_finalize_predicted_tags_filters_translates_and_records_todo(self) -> None:

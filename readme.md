@@ -109,4 +109,6 @@ Le binaire unique est généré dans `dist/PhAutoTagger` :
 * `./dist/PhAutoTagger` → ouvre l'interface graphique
 * `./dist/PhAutoTagger add /chemin/vers/raw --double-ext` → exécute en CLI
 
-> **Note sur les modèles :** pour éviter un binaire de plusieurs gigaoctets lent à décompresser dans `/tmp`, les poids (`models/`) ne sont pas intégrés dans l'exécutable. Placez simplement `models/` (et vos `.json` personnalisés) à côté de `PhAutoTagger` ou dans `~/.local/share/PhAutoTagger/`.
+> **Note sur les modèles et JSON :**
+> * Le script copie `tags_fr.json` et `black_list.json` dans `dist/` (sans écraser s'ils y sont déjà) pour que tu puisses les modifier sans recompiler ; les fichiers à la racine servent de templates.
+> * Les poids (`models/`) ne sont pas intégrés dans l'exécutable : tu peux les laisser dans `models/` à la racine du dépôt (l'exécutable dans `dist/` les détecte automatiquement), les placer à côté du binaire, ou dans `~/.local/share/PhAutoTagger/models/`.

@@ -34,7 +34,12 @@ PY
 echo "==> Compilation PyInstaller (--onefile)..."
 "$PYTHON_BIN" -m PyInstaller --clean --noconfirm "$ROOT_DIR/PhAutoTagger.spec"
 
+for json_tpl in tags_fr.json black_list.json; do
+    if [[ -f "$ROOT_DIR/$json_tpl" && ! -f "$ROOT_DIR/dist/$json_tpl" ]]; then
+        cp "$ROOT_DIR/$json_tpl" "$ROOT_DIR/dist/$json_tpl"
+    fi
+done
+
 echo
 echo "Compilation terminée : $ROOT_DIR/dist/PhAutoTagger"
-echo "Placez le dossier models/ (et optionnellement tags_fr.json / black_list.json)"
-echo "à côté du binaire (ou dans ~/.local/share/PhAutoTagger/)."
+echo "Les JSON modifiables sont dans $ROOT_DIR/dist/ et le dossier models/ peut rester à la racine."

@@ -11,10 +11,23 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy
 ROOT_DIR = Path(SPECPATH).resolve()
 
 datas = []
+binaries = []
 for json_name in ("tags_fr.json", "black_list.json"):
     candidate = ROOT_DIR / json_name
     if candidate.is_file():
         datas.append((str(candidate), "."))
+
+# torchvision >= 0.29 charge _C_stable.so / image_stable.so dynamiquement via torch.ops.load_library
+try:
+    import torchvision as _tv
+
+    _tv_dir = Path(_tv.__file__).resolve().parent
+    for _ext_pattern in ("*.so*", "*.pyd", "*.dll"):
+        for _lib_file in _tv_dir.glob(_ext_pattern):
+            if _lib_file.is_file():
+                binaries.append((str(_lib_file), "torchvision"))
+except Exception:
+    pass
 
 hiddenimports = [
     "app_env",
@@ -29,7 +42,10 @@ hiddenimports = [
     "scipy",
     "timm",
     "tokenizers",
+    "torchvision._C_stable",
+    "torchvision.image_stable",
     "transformers",
+    "transformers.pytorch_utils",
 ]
 
 for pkg in ("ram", "timm"):
@@ -61,7 +77,7 @@ excludes = [
 a = Analysis(
     [str(ROOT_DIR / "main.py")],
     pathex=[str(ROOT_DIR)],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
